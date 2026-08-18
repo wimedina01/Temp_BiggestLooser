@@ -7,9 +7,36 @@ function clean(message) {
   return (message || "Something went wrong").replace(/^.*?:\s*/, "");
 }
 
+// Postgres/PostgREST errors that mean "the database was never set up correctly"
+// rather than "the player did something wrong". These would otherwise surface as
+// raw SQL noise, so map them to an instruction the user can act on.
+const SETUP_HINT =
+  "Database setup is incomplete. Run supabase/fix-pin-login.sql in the " +
+  "Supabase SQL editor, then try again.";
+const SCHEMA_HINT =
+  "Database setup is incomplete. Run supabase/schema.sql in the " +
+  "Supabase SQL editor, then try again.";
+
+function setupProblem(error) {
+  const message = error.message || "";
+  // 42883 = undefined function. When it names crypt/gen_salt, pgcrypto is
+  // installed but not on the PIN functions' search_path.
+  if (error.code === "42883" && /\b(crypt|gen_salt)\b/.test(message)) return SETUP_HINT;
+  // The PIN functions themselves are missing, or the tables are.
+  if (error.code === "PGRST202" || error.code === "42P01" || error.code === "42883") {
+    return SCHEMA_HINT;
+  }
+  return null;
+}
+
 async function rpc(fn, args) {
   const { data, error } = await supabase.rpc(fn, args);
-  if (error) throw new Error(clean(error.message));
+  if (error) {
+    const hint = setupProblem(error);
+    // Keep the underlying cause in the console for whoever runs the fix.
+    if (hint) console.error(`Supabase RPC ${fn} failed:`, error);
+    throw new Error(hint || clean(error.message));
+  }
   return data;
 }
 

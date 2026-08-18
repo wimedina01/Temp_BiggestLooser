@@ -15,6 +15,9 @@
 --   * Avatars are small base64 JPEGs stored on the player row (no bucket needed).
 -- ============================================================================
 
+-- Supabase installs extensions into the "extensions" schema, so every
+-- SECURITY DEFINER function below sets search_path = public, extensions;
+-- otherwise crypt()/gen_salt() are invisible inside them.
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------------
@@ -59,7 +62,7 @@ drop function if exists login_player(text, text);
 -- Internal helper (not granted to anon)
 -- ---------------------------------------------------------------------------
 create or replace function _player_from_token(p_token uuid)
-returns uuid language sql security definer set search_path = public stable as $$
+returns uuid language sql security definer set search_path = public, extensions stable as $$
   select id from players where session_token = p_token;
 $$;
 
@@ -68,7 +71,7 @@ $$;
 -- ---------------------------------------------------------------------------
 create or replace function register_player(p_name text, p_pin text, p_avatar text)
 returns table (id uuid, name text, token uuid, avatar text)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_token uuid := gen_random_uuid();
   v_id    uuid;
@@ -80,7 +83,11 @@ begin
     raise exception 'PIN must be exactly 4 digits';
   end if;
   -- PIN must be unique so a PIN alone can log in.
-  if exists (select 1 from players where players.pin_hash = crypt(p_pin, players.pin_hash)) then
+  if exists (
+    select 1 from players
+    where players.pin_hash like '$2%'
+      and players.pin_hash = crypt(p_pin, players.pin_hash)
+  ) then
     raise exception 'That PIN is taken - pick another';
   end if;
 
@@ -94,7 +101,7 @@ $$;
 
 create or replace function login_by_pin(p_pin text)
 returns table (id uuid, name text, token uuid, avatar text)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_player players%rowtype;
   v_token  uuid := gen_random_uuid();
@@ -105,7 +112,8 @@ begin
 
   select * into v_player
   from players
-  where players.pin_hash = crypt(p_pin, players.pin_hash)
+  where players.pin_hash like '$2%'
+    and players.pin_hash = crypt(p_pin, players.pin_hash)
   limit 1;
 
   if not found then
@@ -118,7 +126,7 @@ end;
 $$;
 
 create or replace function set_avatar(p_token uuid, p_avatar text)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 declare v_pid uuid;
 begin
   v_pid := _player_from_token(p_token);
@@ -131,7 +139,7 @@ $$;
 -- Entries
 -- ---------------------------------------------------------------------------
 create or replace function add_entry(p_token uuid, p_date date, p_weight numeric, p_bmi numeric)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 declare v_pid uuid;
 begin
   v_pid := _player_from_token(p_token);
@@ -145,7 +153,7 @@ end;
 $$;
 
 create or replace function delete_entry(p_token uuid, p_entry_id uuid)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = public, extensions as $$
 declare v_pid uuid;
 begin
   v_pid := _player_from_token(p_token);
@@ -156,7 +164,7 @@ $$;
 
 create or replace function my_entries(p_token uuid)
 returns table (id uuid, entry_date date, weight numeric, bmi numeric)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v_pid uuid;
 begin
   v_pid := _player_from_token(p_token);
@@ -177,7 +185,7 @@ returns table (
   start_bmi numeric, current_bmi numeric, bmi_drop numeric,
   entry_count int, latest_date date
 )
-language sql security definer set search_path = public stable as $$
+language sql security definer set search_path = public, extensions stable as $$
   with agg as (
     select
       e.player_id,
@@ -198,13 +206,13 @@ $$;
 
 create or replace function roster()
 returns table (player_id uuid, name text, avatar text)
-language sql security definer set search_path = public stable as $$
+language sql security definer set search_path = public, extensions stable as $$
   select id, name, avatar from players order by name;
 $$;
 
 create or replace function public_trends()
 returns table (name text, entry_date date, bmi numeric)
-language sql security definer set search_path = public stable as $$
+language sql security definer set search_path = public, extensions stable as $$
   select p.name, e.entry_date, e.bmi
   from entries e join players p on p.id = e.player_id
   order by e.entry_date;

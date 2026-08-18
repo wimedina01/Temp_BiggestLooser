@@ -12,6 +12,7 @@ Backend is Supabase (Postgres); host is Netlify.
 
 ```
 supabase/schema.sql    ← run this once in the Supabase SQL editor
+supabase/fix-pin-login.sql ← repair script if PIN login breaks (see Troubleshooting)
 src/App.jsx            ← the whole UI
 src/api.js             ← wrappers over the Postgres RPC functions
 src/effects.js         ← confetti + count-up animations (no dependencies)
@@ -24,6 +25,9 @@ netlify.toml           ← build command + SPA redirect
 1. Create a project at supabase.com.
 2. **SQL Editor → New query**, paste all of `supabase/schema.sql`, run it.
 3. **Project Settings**: copy the **Project URL** and the **anon / public** API key.
+
+If you set the project up before this fix landed, also run
+`supabase/fix-pin-login.sql` once — see Troubleshooting below.
 
 ## 2. Run locally
 ```bash
@@ -68,3 +72,22 @@ Built for a **friendly group challenge**, and the trade-offs reflect that:
 
 BMI is a rough screening number, not a verdict on anyone — worth keeping the tone light
 if the group takes the ranking too seriously.
+
+## Troubleshooting
+
+### "Database setup is incomplete. Run supabase/fix-pin-login.sql..."
+
+Registering or logging in with a PIN failed because Postgres could not resolve
+`crypt()` / `gen_salt()`. Those come from the **pgcrypto** extension, which
+Supabase installs into the `extensions` schema — but the PIN functions were
+originally created with `set search_path = public`, and inside a
+`SECURITY DEFINER` function that search_path is the only one that counts. So
+pgcrypto was installed and still invisible.
+
+Fix: **SQL Editor → New query**, paste all of `supabase/fix-pin-login.sql`, run
+it. It reinstalls pgcrypto if needed, recreates `register_player` and
+`login_by_pin` with `search_path = public, extensions`, re-applies the grants,
+and prints a self-check row (`crypt_visible` should be `true`). It is safe to
+re-run and does not touch player rows or weigh-ins.
+
+`supabase/schema.sql` now carries the same fix, so a fresh project won't hit it.
